@@ -5,13 +5,34 @@ import { api, img, pkr, STATUS, tokenStore } from '../api';
 const A = (p: string, method = 'GET', body?: any) => api(p, { method, body, auth: true });
 const lines = (s: string, f: (a: string, b: string) => any) => s.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [a, b] = l.split(':'); return f(a.trim(), (b || '').trim()); });
 
+/** Shrink big phone photos in the browser before upload (max 1600px, JPEG) to save database space. GIFs and small files are sent as-is. */
+async function shrink(file: File): Promise<Blob> {
+  if (file.type === 'image/gif' || file.size < 400 * 1024) return file;
+  try {
+    const bmp = await createImageBitmap(file); const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+    const out: Blob | null = await new Promise(r => c.toBlob(r, file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.86));
+    return out && out.size < file.size ? out : file;
+  } catch { return file; }
+}
+
 function Images({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const up = async (e: any) => { const file = e.target.files?.[0]; if (!file) return; const fd = new FormData(); fd.append('image', file); setBusy(true); setErr('');
-    try { const r = await api('/admin/upload', { method: 'POST', form: fd, auth: true }); onChange([...value, r.url]); } catch (x: any) { setErr(x.message); } finally { setBusy(false); e.target.value = ''; } };
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [link, setLink] = useState('');
+  const run = async (fn: () => Promise<{ url: string }>) => { setBusy(true); setErr(''); try { const r = await fn(); onChange([...value, r.url]); return true; } catch (x: any) { setErr(x.message); return false; } finally { setBusy(false); } };
+  const up = async (e: any) => { const file: File = e.target.files?.[0]; if (!file) return; const blob = await shrink(file); const fd = new FormData(); fd.append('image', blob, file.name);
+    await run(() => api('/admin/upload', { method: 'POST', form: fd, auth: true })); e.target.value = ''; };
+  const fromLink = async () => { const url = link.trim(); if (!url) return; if (await run(() => api('/admin/upload-url', { method: 'POST', body: { url }, auth: true }))) setLink(''); };
   const move = (i: number, d: number) => { const v = [...value]; const j = i + d; if (j < 0 || j >= v.length) return; [v[i], v[j]] = [v[j], v[i]]; onChange(v); };
   return <div><div className="adminimgs">{value.map((u, i) => <figure key={u + i}><img src={img(u)} alt="" /><figcaption><button type="button" onClick={() => move(i, -1)}>←</button><button type="button" onClick={() => move(i, 1)}>→</button><button type="button" onClick={() => onChange(value.filter((_, k) => k !== i))}>Delete</button></figcaption></figure>)}</div>
-    <input type="file" accept="image/*" onChange={up} disabled={busy} />{busy && ' Uploading…'}{err && <p className="error">{err}</p>}<p className="muted">First image is the main photo.</p></div>;
+    <div className="imgadd">
+      <input type="file" accept="image/*" onChange={up} disabled={busy} aria-label="Upload a photo" />
+      <span className="muted">or</span>
+      <input type="url" placeholder="Paste image link (https://…)" value={link} onChange={e => setLink(e.target.value)} disabled={busy}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); fromLink(); } }} aria-label="Image link" />
+      <button type="button" className="btn sm" onClick={fromLink} disabled={busy || !link.trim()}>Add from link</button>
+    </div>
+    {busy && <p className="muted">Saving photo…</p>}{err && <p className="error">{err}</p>}<p className="muted">First image is the main photo. Photos are saved in your database, so they stay after every deploy.</p></div>;
 }
 
 export default function Admin() {

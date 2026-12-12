@@ -14,7 +14,7 @@ mh-foods/
 1. Install Node 18+ and MongoDB (local, or a free MongoDB Atlas URI).
 2. `npm run install:all`
 3. `cp server/.env.example server/.env` and edit: `MONGODB_URI`, a long random `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` (10+ chars), optional Cloudinary keys.
-4. `npm run seed` (creates categories, products, deals, settings and your admin; re-running RESETS the catalog, so run it once).
+4. `npm run seed`: on an empty database it creates the menu, deals, settings and your admin. If a menu already exists it is **left untouched** and only the admin account is created/updated (safe on the live site). `npm run seed:reset` deliberately wipes and re-creates the menu.
 5. `npm run dev` starts the API and the website together (Ctrl+C stops both). `npm run dev:server` / `npm run dev:client` still work on their own. Open http://localhost:5173 and http://localhost:5173/admin.
 
 ## Menu extraction notes (please review in Admin → Products)
@@ -27,7 +27,10 @@ mh-foods/
 
 ## Production
 - `npm run build`, then `npm start`. The server serves `client/dist` and the API on one port (set `NODE_ENV=production`, `CLIENT_ORIGIN` and `SITE_URL` to your domain).
-- Host on Render/Railway/a VPS with MongoDB Atlas. Without Cloudinary, uploads go to `server/uploads` (needs persistent disk); with Cloudinary they are stored in the cloud.
+- Host on Render/Railway/a VPS with MongoDB Atlas.
+- **Photos survive every deploy.** Admin uploads (from a file, or pasted as an image link) are saved in MongoDB and served from `/api/media/<id>`; with Cloudinary keys set they go to Cloudinary instead. Nothing is written to the server's disk, so a redeploy or restart loses nothing. The menu photos from the posters ship with the code in `client/public/img/menu`.
+- Big photos are resized in the browser (max 1600px) before upload to save database space (Atlas free tier = 512 MB).
+- Never run `npm run seed:reset` against the live database.
 - Put the site behind HTTPS.
 
 ## Security included

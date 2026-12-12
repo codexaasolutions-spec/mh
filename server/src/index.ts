@@ -6,7 +6,7 @@ import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import fs from 'fs';
 import path from 'path';
-import { api } from './routes';
+import { api, serveMedia } from './routes';
 import { Deal, Product } from './models';
 
 const app = express();
@@ -14,6 +14,7 @@ app.set('trust proxy', 1);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' }, contentSecurityPolicy: false }));
 app.use(cors({ origin: (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',') }));
 app.use(express.json({ limit: '1mb' }));
+app.get('/api/media/:id', serveMedia); // images stored in MongoDB; cached by browsers for a year
 app.use('/api', rateLimit({ windowMs: 15 * 60 * 1000, limit: 600 }));
 app.use('/uploads', express.static(path.resolve('uploads')));
 app.use('/api', api);

@@ -1,5 +1,5 @@
 const BASE = import.meta.env.VITE_API_URL || '';
-export const img = (u?: string) => (u && u.startsWith('/uploads') ? BASE + u : u || '');
+export const img = (u?: string) => (u && (u.startsWith('/uploads') || u.startsWith('/api/media')) ? BASE + u : u || '');
 export const tokenStore = { get: () => localStorage.getItem('mh_admin') || '', set: (t: string) => localStorage.setItem('mh_admin', t), clear: () => localStorage.removeItem('mh_admin') };
 export async function api<T = any>(path: string, opts: { method?: string; body?: any; auth?: boolean; form?: FormData } = {}): Promise<T> {
   const headers: any = {};

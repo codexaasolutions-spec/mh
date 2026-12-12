@@ -3,12 +3,10 @@ import rateLimit from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
-import fs from 'fs';
-import path from 'path';
 import crypto from 'crypto';
 import { z } from 'zod';
 import { v2 as cloudinary } from 'cloudinary';
-import { Admin, Category, Deal, Order, Product, Settings } from './models';
+import { Admin, Category, Deal, Media, Order, Product, Settings } from './models';
 import { slugify } from './util';
 
 export const api = Router();
@@ -99,20 +97,48 @@ api.get('/orders/track', wrap(async (req: Request, res: Response) => {
 }));
 
 // ---------- uploads ----------
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 }, fileFilter: (_, f, cb) => cb(null, /^image\/(png|jpe?g|webp|gif)$/.test(f.mimetype)) });
+// Storage order: Cloudinary (if configured) -> MongoDB (default, survives redeploys).
+// Old files under /uploads keep working; nothing new is written to the local disk.
+const MAX = 5 * 1024 * 1024;
+const IMG = /^image\/(png|jpe?g|webp|gif)$/;
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX }, fileFilter: (_, f, cb) => cb(null, IMG.test(f.mimetype)) });
 const cloudOn = () => !!(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET);
-api.post('/admin/upload', requireAdmin, upload.single('image'), wrap(async (req: any, res: Response) => {
-  if (!req.file) return res.status(400).json({ error: 'Choose a PNG, JPG, WEBP or GIF under 5 MB' });
+async function store(buf: Buffer, contentType: string, source = ''): Promise<string> {
   if (cloudOn()) {
     cloudinary.config({ cloud_name: process.env.CLOUDINARY_CLOUD_NAME, api_key: process.env.CLOUDINARY_API_KEY, api_secret: process.env.CLOUDINARY_API_SECRET });
-    const url: string = await new Promise((ok, no) => cloudinary.uploader.upload_stream({ folder: 'mh-foods' }, (e, r) => (e || !r ? no(e) : ok(r.secure_url))).end(req.file.buffer));
-    return res.json({ url });
+    return new Promise((ok, no) => cloudinary.uploader.upload_stream({ folder: 'mh-foods' }, (e, r) => (e || !r ? no(e) : ok(r.secure_url))).end(buf));
   }
-  const dir = path.resolve('uploads'); fs.mkdirSync(dir, { recursive: true });
-  const name = crypto.randomBytes(8).toString('hex') + path.extname(req.file.originalname).toLowerCase().replace(/[^.a-z0-9]/g, '');
-  fs.writeFileSync(path.join(dir, name), req.file.buffer);
-  res.json({ url: '/uploads/' + name });
+  const m = await Media.create({ data: buf, contentType, size: buf.length, source });
+  return '/api/media/' + m.id;
+}
+api.post('/admin/upload', requireAdmin, upload.single('image'), wrap(async (req: any, res: Response) => {
+  if (!req.file) return res.status(400).json({ error: 'Choose a PNG, JPG, WEBP or GIF under 5 MB' });
+  res.json({ url: await store(req.file.buffer, req.file.mimetype) });
 }));
+// Admin pastes an image link: the server downloads it once and keeps its own copy, so a dead link later can't break the menu.
+const privateHost = (h: string) => /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1\]?$|\[?f[cd])/i.test(h) || h.endsWith('.local') || h.endsWith('.internal');
+api.post('/admin/upload-url', requireAdmin, wrap(async (req: Request, res: Response) => {
+  const b = z.object({ url: z.string().url().max(2000) }).safeParse(req.body);
+  if (!b.success) return res.status(400).json({ error: 'Paste a full image link starting with https://' });
+  const u = new URL(b.data.url);
+  if (u.protocol !== 'https:' || privateHost(u.hostname)) return res.status(400).json({ error: 'Only public https:// image links are allowed' });
+  let r: globalThis.Response;
+  try { r = await fetch(u, { redirect: 'follow', signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Mozilla/5.0 (image import)' } }); }
+  catch { return res.status(400).json({ error: 'Could not download that link. Check it opens in your browser.' }); }
+  const type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!r.ok || !IMG.test(type)) return res.status(400).json({ error: 'That link is not a PNG, JPG, WEBP or GIF image. Right-click the picture and use "Copy image address".' });
+  if (Number(r.headers.get('content-length') || 0) > MAX) return res.status(400).json({ error: 'Image is larger than 5 MB' });
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length > MAX) return res.status(400).json({ error: 'Image is larger than 5 MB' });
+  res.json({ url: await store(buf, type, u.href) });
+}));
+/** Public image route. Registered in index.ts before the API rate limiter (a menu page loads many images). */
+export const serveMedia = wrap(async (req: Request, res: Response) => {
+  const m: any = /^[a-f0-9]{24}$/.test(req.params.id) ? await Media.findById(req.params.id).lean() : null;
+  if (!m) return res.status(404).end();
+  res.set({ 'Content-Type': m.contentType, 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Length': String(m.data.buffer?.length ?? m.data.length) });
+  res.end(Buffer.from(m.data.buffer ?? m.data));
+});
 
 // ---------- admin CRUD ----------
 const admin = Router(); admin.use(requireAdmin); api.use('/admin', admin);

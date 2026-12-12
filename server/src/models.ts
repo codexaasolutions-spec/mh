@@ -57,3 +57,8 @@ export const Settings = mongoose.model('Settings', new Schema({
   reviews: [new Schema({ name: String, text: String, rating: Number }, { _id: false })],
   mapEmbedUrl: String,
 }, opt));
+
+// Uploaded images live in MongoDB so they survive redeploys (hosts like Render/Railway wipe the local disk).
+export const Media = mongoose.model('Media', new Schema({
+  data: { type: Buffer, required: true }, contentType: { type: String, required: true }, size: Number, source: { type: String, default: '' },
+}, opt));
